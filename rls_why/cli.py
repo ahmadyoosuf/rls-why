@@ -4,8 +4,8 @@ import argparse
 import sys
 
 from . import __version__
-from .engine import RlsError, check_insert, connect, explain, load_claims, load_policies, _split_table
-from .render import as_json, insert_as_json, insert_text, text
+from .engine import RlsError, check_insert, check_update, connect, explain, load_claims, load_policies, _split_table
+from .render import as_json, insert_as_json, insert_text, text, update_as_json, update_text
 
 
 def _explain(args: argparse.Namespace) -> int:
@@ -41,6 +41,23 @@ def _mcp(args: argparse.Namespace) -> int:
 
     run(args.dsn)
     return 0
+
+
+def _check_update(args: argparse.Namespace) -> int:
+    import json
+
+    claims = load_claims(args.sub, args.claims, args.jwt)
+    try:
+        values = json.loads(args.values)
+    except json.JSONDecodeError as exc:
+        raise RlsError(f"--values is not valid JSON: {exc}") from exc
+    if not isinstance(values, dict) or not values:
+        raise RlsError("--values must be a non-empty JSON object")
+    result = check_update(
+        dsn=args.dsn, table=args.table, where=args.where, values=values, role=args.role, claims=claims
+    )
+    print(update_as_json(result) if args.json else update_text(result))
+    return 0 if result.allowed else 1
 
 
 def _policies(args: argparse.Namespace) -> int:
@@ -116,6 +133,18 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = sub.add_parser("mcp", help="run as an MCP server over stdio")
     mcp.add_argument("--dsn", help="default connection string (or set RLS_WHY_DSN)")
     mcp.set_defaults(func=_mcp)
+
+    upd = sub.add_parser("check-update", help="would this update reach the row and pass its policies")
+    upd.add_argument("--dsn", required=True, help="postgres connection string")
+    upd.add_argument("--table", required=True, help="schema.table")
+    upd.add_argument("--where", required=True, help="which row, as a SQL condition such as id = 1")
+    upd.add_argument("--values", required=True, help="columns to set, as JSON")
+    upd.add_argument("--role", default="authenticated", help="database role to act as")
+    upd.add_argument("--sub", help="user id for request.jwt.claims->>'sub'")
+    upd.add_argument("--claims", help="JSON claims to place in request.jwt.claims")
+    upd.add_argument("--jwt", help="a JWT whose payload supplies the claims")
+    upd.add_argument("--json", action="store_true", help="machine-readable output")
+    upd.set_defaults(func=_check_update)
 
     pol = sub.add_parser("policies", help="list the policies on a table")
     pol.add_argument("--dsn", required=True)

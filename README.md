@@ -56,6 +56,24 @@ fail  write_own_tenant: (tenant_id = ((auth.jwt() ->> 'org'::text))::uuid)
 check: explanation matches Postgres
 ```
 
+`rls-why check-update` answers the other half of the same question. Postgres needs a SELECT policy to see a row before it can update it, then the UPDATE policy's `USING` to reach it, then `WITH CHECK` to accept the new values. It reports all three, and whether the row is visible at all.
+
+```
+$ rls-why check-update --dsn "$DATABASE_URL" --table public.orders \
+    --where 'id = 1' --values '{"tenant_id":"2222..."}' --claims '{"role":"authenticated","org":"1111..."}'
+
+public.orders  role=authenticated  update rejected
+row: id = 1
+visible to this user: yes
+
+pass  update_own_tenant (using): (tenant_id = ((auth.jwt() ->> 'org'::text))::uuid)
+fail  update_own_tenant (with_check): ((tenant_id = ...) AND (total >= 0))
+
+postgres updated 0 row(s)
+
+check: explanation matches Postgres
+```
+
 `rls-why policies` lists the policies on a table in the order Postgres applies them.
 
 ## MCP
@@ -68,8 +86,9 @@ It sets the role and the JWT claims on the session the same way PostgREST does, 
 
 ## Limits
 
-- `SELECT` visibility and `INSERT` checks. `UPDATE` and `DELETE` are not covered yet.
+- `SELECT` visibility, `INSERT` checks and `UPDATE` reachability. `DELETE` is not covered yet.
 - A policy that subqueries another table is evaluated with the row's values in place; if that changes the answer, the check line reports the disagreement.
-- It needs a superuser or table-owner connection to read the rows that are hidden from the user.
+- It needs a superuser, table owner, or a role with BYPASSRLS (Supabase's `service_role`) to read the rows that are hidden from the user.
+- A permission error is reported as itself, not as a policy failure. `permission denied for table orders` means the grant is missing, not that a policy said no.
 
 MIT.

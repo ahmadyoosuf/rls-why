@@ -381,3 +381,166 @@ def check_insert(
         agrees=agrees,
         notes=notes,
     )
+
+
+@dataclass
+class UpdateCheck:
+    schema: str
+    table: str
+    role: str
+    where: str
+    values: dict[str, Any]
+    row_found: bool
+    select_visible: bool
+    using_checks: list[dict[str, Any]]
+    check_checks: list[dict[str, Any]]
+    allowed: bool
+    engine_rows: int | None
+    agrees: bool
+    notes: list[str]
+
+    @property
+    def blockers(self) -> list[dict[str, Any]]:
+        return [c for c in self.using_checks + self.check_checks if not c["passed"]]
+
+
+def _eval_against(conn: psycopg.Connection, schema: str, table: str, row: dict[str, Any], expression: str):
+    return evaluate(conn, schema, table, row, expression)
+
+
+def check_update(
+    dsn: str,
+    table: str,
+    where: str,
+    values: dict[str, Any],
+    role: str = "authenticated",
+    claims: dict[str, Any] | None = None,
+) -> UpdateCheck:
+    """Would this UPDATE reach the row and pass every USING and WITH CHECK policy?"""
+    schema, name = _split_table(table)
+    claims = claims or {"role": role}
+    notes: list[str] = []
+
+    admin = connect(dsn)
+    facts = table_facts(admin, schema, name)
+    policies = load_policies(admin, schema, name)
+    with admin.cursor() as cur:
+        cur.execute("SET row_security = off")
+        cur.execute(
+            sql.SQL("SELECT to_jsonb(t) FROM {}.{} t WHERE ").format(sql.Identifier(schema), sql.Identifier(name))
+            + sql.SQL(where)
+            + sql.SQL(" LIMIT 1")
+        )
+        fetched = cur.fetchone()
+    admin.close()
+
+    existing = fetched[0] if fetched else None
+    row_found = existing is not None
+    merged = {**(existing or {}), **values}
+
+    user = connect(dsn)
+    enter_session(user, role, claims)
+
+    select_visible = False
+    if row_found:
+        with user.cursor() as cur:
+            try:
+                cur.execute(
+                    sql.SQL("SELECT 1 FROM {}.{} WHERE ").format(sql.Identifier(schema), sql.Identifier(name))
+                    + sql.SQL(where)
+                    + sql.SQL(" LIMIT 1")
+                )
+                select_visible = cur.fetchone() is not None
+            except psycopg.Error as exc:
+                user.rollback()
+                notes.append(f"the SELECT side failed: {str(exc).strip().splitlines()[0]}")
+    else:
+        notes.append("no row matches that WHERE clause, so there is nothing to update")
+
+    if row_found and not select_visible:
+        notes.append(
+            "the row is not visible to this user, and Postgres needs a SELECT policy to see a row before it can update it"
+        )
+
+    using_checks: list[dict[str, Any]] = []
+    check_checks: list[dict[str, Any]] = []
+    for policy in policies:
+        if not policy.applies_to("UPDATE", role):
+            continue
+        if policy.qual is not None:
+            passed, error = _eval_against(user, schema, name, existing or {}, policy.qual)
+            using_checks.append(
+                {"policy": policy.name, "kind": "using", "expression": policy.qual, "passed": passed, "error": error}
+            )
+        if policy.with_check is not None:
+            passed, error = _eval_against(user, schema, name, merged, policy.with_check)
+            check_checks.append(
+                {
+                    "policy": policy.name,
+                    "kind": "with_check",
+                    "expression": policy.with_check,
+                    "passed": passed,
+                    "error": error,
+                }
+            )
+
+    update_policies = [p for p in policies if p.applies_to("UPDATE", role)]
+    permissive = [p for p in update_policies if p.permissive]
+    restrictive = [p for p in update_policies if not p.permissive]
+    permissive_ok = any(
+        c["passed"] for c in using_checks if any(p.name == c["policy"] and p.permissive for p in permissive)
+    )
+    restrictive_ok = all(
+        c["passed"] for c in using_checks if any(p.name == c["policy"] and not p.permissive for p in restrictive)
+    )
+    checks_ok = all(c["passed"] for c in check_checks)
+    allowed = row_found and select_visible and (permissive_ok if permissive else False) and restrictive_ok and checks_ok
+    if not update_policies:
+        notes.append(f"No UPDATE policy applies to {role}. RLS rejects the update.")
+    if facts["owner"] == role and not facts["forced"]:
+        allowed = row_found
+        notes.append(f"{role} owns the table and RLS is not forced, so policies are bypassed.")
+
+    engine_rows: int | None = None
+    if row_found and values:
+        with user.cursor() as cur:
+            try:
+                cur.execute("BEGIN")
+                assignments = sql.SQL(", ").join(
+                    sql.SQL("{} = {}").format(sql.Identifier(c), sql.Placeholder()) for c in values
+                )
+                cur.execute(
+                    sql.SQL("UPDATE {}.{} SET ").format(sql.Identifier(schema), sql.Identifier(name))
+                    + assignments
+                    + sql.SQL(" WHERE ")
+                    + sql.SQL(where),
+                    list(values.values()),
+                )
+                engine_rows = cur.rowcount
+            except psycopg.Error as exc:
+                user.rollback()
+                notes.append(f"Postgres said: {str(exc).strip().splitlines()[0]}")
+                engine_rows = 0
+            else:
+                user.rollback()
+    user.close()
+
+    agrees = engine_rows is None or (engine_rows > 0) == allowed
+    if not agrees:
+        notes.append("The per-policy explanation disagrees with what Postgres did with the update.")
+
+    return UpdateCheck(
+        schema=schema,
+        table=name,
+        role=role,
+        where=where,
+        values=values,
+        row_found=row_found,
+        select_visible=select_visible,
+        using_checks=using_checks,
+        check_checks=check_checks,
+        allowed=allowed,
+        engine_rows=engine_rows,
+        agrees=agrees,
+        notes=notes,
+    )

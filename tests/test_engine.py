@@ -5,7 +5,7 @@ import pathlib
 import pgserver
 import pytest
 
-from rls_why.engine import RlsError, check_insert, explain, load_claims
+from rls_why.engine import RlsError, check_insert, check_update, explain, load_claims
 
 FIXTURES = pathlib.Path(__file__).with_name("fixtures.sql")
 TENANT_A = "11111111-1111-1111-1111-111111111111"
@@ -94,3 +94,42 @@ def test_jwt_claims_are_read(dsn):
 def test_bad_table_is_reported(dsn):
     with pytest.raises(RlsError):
         explain(dsn, "public.missing", claims=claims())
+
+
+@pytest.fixture(scope="module")
+def storage_dsn(tmp_path_factory):
+    server = pgserver.get_server(tmp_path_factory.mktemp("pgstorage"))
+    server.psql(FIXTURES.read_text())
+    server.psql(pathlib.Path(__file__).with_name("fixtures_storage.sql").read_text())
+    return server.get_uri()
+
+
+def test_unrelated_bucket_policy_decides_the_upload(storage_dsn):
+    """The failure in supabase/agent-skills#217: a blog upload denied by the logos policy."""
+    result = check_insert(
+        storage_dsn,
+        "storage.objects",
+        {"id": 1, "bucket_id": "blog", "name": "post/cover.png", "owner": "aaaaaaaa-0000-0000-0000-000000000001"},
+        claims=claims(),
+    )
+    assert not result.allowed and not result.engine_allowed and result.agrees
+    assert [c["policy"] for c in result.blockers] == ["logo_insert"]
+    assert "permission denied for table users" in result.blockers[0]["error"]
+
+
+def test_update_allowed_within_tenant(dsn):
+    result = check_update(dsn, "public.orders", "id = 1", {"total": 200}, claims=claims())
+    assert result.allowed and result.select_visible and result.agrees
+    assert result.engine_rows == 1
+
+
+def test_update_rejected_by_with_check(dsn):
+    result = check_update(dsn, "public.orders", "id = 1", {"tenant_id": TENANT_B}, claims=claims())
+    assert not result.allowed and result.agrees
+    assert [c["policy"] for c in result.blockers] == ["update_own_tenant"]
+    assert result.engine_rows == 0
+
+
+def test_update_cannot_reach_invisible_row(dsn):
+    result = check_update(dsn, "public.orders", "id = 3", {"total": 1}, claims=claims())
+    assert not result.select_visible and not result.allowed and result.agrees

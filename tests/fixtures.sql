@@ -22,7 +22,7 @@ alter table public.orders enable row level security;
 grant usage on schema public to authenticated;
 grant usage on schema auth to authenticated;
 grant execute on all functions in schema auth to authenticated;
-grant select, insert on public.orders to authenticated;
+grant select, insert, update on public.orders to authenticated;
 
 create policy tenant_read on public.orders for select to authenticated
   using (tenant_id = (auth.jwt() ->> 'org')::uuid);
@@ -46,3 +46,7 @@ create table public.notes (
 alter table public.notes enable row level security;
 grant select on public.notes to authenticated;
 insert into public.notes (id, body) values (1, 'no policy on this table');
+
+create policy update_own_tenant on public.orders for update to authenticated
+  using (tenant_id = (auth.jwt() ->> 'org')::uuid)
+  with check (tenant_id = (auth.jwt() ->> 'org')::uuid and total >= 0);

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .engine import Explanation, InsertCheck
+from .engine import Explanation, InsertCheck, UpdateCheck
 
 
 def _short(value: Any, width: int = 80) -> str:
@@ -123,6 +123,48 @@ def insert_as_json(result: InsertCheck) -> str:
         "allowed": result.allowed,
         "engine_allowed": result.engine_allowed,
         "checks": result.checks,
+        "agrees": result.agrees,
+        "notes": result.notes,
+    }
+    return json.dumps(payload, indent=2, default=str)
+
+
+def update_text(result: UpdateCheck) -> str:
+    verdict = "allowed" if result.allowed else "rejected"
+    lines = [f"{result.schema}.{result.table}  role={result.role}  update {verdict}"]
+    lines.append(f"row: {result.where}" + ("" if result.row_found else "  (no such row)"))
+    if result.row_found:
+        lines.append(f"visible to this user: {'yes' if result.select_visible else 'no'}")
+    lines.append("")
+    for check in result.using_checks + result.check_checks:
+        state = "pass" if check["passed"] else "fail"
+        lines.append(f"{state}  {check['policy']} ({check['kind']}): {_short(check['expression'] or 'true')}")
+        if check["error"]:
+            lines.append(f"      could not be evaluated: {check['error']}")
+    if result.notes:
+        lines.append("")
+        lines.extend(f"note: {note}" for note in result.notes)
+    if result.engine_rows is not None:
+        lines.append("")
+        lines.append(f"postgres updated {result.engine_rows} row(s)")
+    lines.append("")
+    lines.append(_verdict(result.agrees))
+    return "\n".join(lines)
+
+
+def update_as_json(result: UpdateCheck) -> str:
+    payload = {
+        "table": f"{result.schema}.{result.table}",
+        "role": result.role,
+        "command": "UPDATE",
+        "where": result.where,
+        "values": result.values,
+        "row_found": result.row_found,
+        "select_visible": result.select_visible,
+        "using": result.using_checks,
+        "with_check": result.check_checks,
+        "allowed": result.allowed,
+        "engine_rows": result.engine_rows,
         "agrees": result.agrees,
         "notes": result.notes,
     }
