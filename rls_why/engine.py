@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+import psycopg
+from psycopg import sql
+
+
+class RlsError(RuntimeError):
+    pass
+
+
+@dataclass
+class Policy:
+    name: str
+    permissive: bool
+    roles: list[str]
+    cmd: str
+    qual: str | None
+    with_check: str | None
+
+    def applies_to(self, command: str, role: str) -> bool:
+        if self.cmd not in ("ALL", command):
+            return False
+        return "public" in self.roles or role in self.roles
+
+    def expression(self, command: str) -> str | None:
+        if command == "INSERT":
+            return self.with_check
+        return self.qual
+
+
+@dataclass
+class RowResult:
+    ctid: str
+    values: dict[str, Any]
+    visible: bool
+    checks: list[dict[str, Any]]
+
+    def failed_policies(self) -> list[dict[str, Any]]:
+        return [c for c in self.checks if not c["passed"]]
+
+    def passed_policies(self) -> list[dict[str, Any]]:
+        return [c for c in self.checks if c["passed"]]
+
+
+@dataclass
+class Explanation:
+    schema: str
+    table: str
+    role: str
+    command: str
+    claims: dict[str, Any]
+    rls_enabled: bool
+    forced: bool
+    owner: str
+    policies: list[Policy]
+    rows: list[RowResult]
+    engine_visible: list[str]
+    agrees: bool
+    notes: list[str]
+
+    @property
+    def hidden(self) -> list[RowResult]:
+        return [r for r in self.rows if not r.visible]
+
+
+def _split_table(name: str) -> tuple[str, str]:
+    if "." in name:
+        schema, table = name.split(".", 1)
+        return schema, table
+    return "public", name
+
+
+def _claims_from_jwt(token: str) -> dict[str, Any]:
+    import base64
+
+    parts = token.split(".")
+    if len(parts) < 2:
+        raise RlsError("--jwt is not a JWT (expected header.payload.signature)")
+    payload = parts[1] + "=" * (-len(parts[1]) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
+def load_claims(sub: str | None, claims: str | None, jwt: str | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if jwt:
+        out.update(_claims_from_jwt(jwt))
+    if claims:
+        try:
+            out.update(json.loads(claims))
+        except json.JSONDecodeError as exc:
+            raise RlsError(f"--claims is not valid JSON: {exc}") from exc
+    if sub:
+        out["sub"] = sub
+    if "role" not in out:
+        out["role"] = "authenticated"
+    return out
+
+
+def connect(dsn: str) -> psycopg.Connection:
+    return psycopg.connect(dsn, autocommit=True)
+
+
+def enter_session(conn: psycopg.Connection, role: str, claims: dict[str, Any]) -> None:
+    """Put the session in the simulated user's shoes the way PostgREST does."""
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
+        cur.execute("SELECT set_config('request.jwt.claims', %s, false)", (json.dumps(claims),))
+        if "sub" in claims:
+            cur.execute("SELECT set_config('request.jwt.claim.sub', %s, false)", (str(claims["sub"]),))
+        cur.execute("SELECT set_config('request.jwt.claim.role', %s, false)", (str(claims.get("role", role)),))
+
+
+def table_facts(conn: psycopg.Connection, schema: str, table: str) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = %s AND c.relname = %s
+            """,
+            (schema, table),
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise RlsError(f"table {schema}.{table} not found")
+    return {"rls_enabled": row[0], "forced": row[1], "owner": row[2]}
+
+
+def load_policies(conn: psycopg.Connection, schema: str, table: str) -> list[Policy]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT policyname, permissive, roles::text[], cmd, qual, with_check
+            FROM pg_policies WHERE schemaname = %s AND tablename = %s
+            ORDER BY policyname
+            """,
+            (schema, table),
+        )
+        rows = cur.fetchall()
+    return [
+        Policy(name=r[0], permissive=(r[1] == "PERMISSIVE"), roles=list(r[2]), cmd=r[3], qual=r[4], with_check=r[5])
+        for r in rows
+    ]
+
+
+def candidate_rows(conn: psycopg.Connection, schema: str, table: str, limit: int) -> list[tuple[str, dict[str, Any]]]:
+    """Every row in the table, read as the owner with RLS bypassed."""
+    with conn.cursor() as cur:
+        cur.execute("SET row_security = off")
+        cur.execute(
+            sql.SQL("SELECT ctid::text, to_jsonb(t) FROM {}.{} t LIMIT %s").format(
+                sql.Identifier(schema), sql.Identifier(table)
+            ),
+            (limit,),
+        )
+        return [(r[0], r[1]) for r in cur.fetchall()]
+
+
+def evaluate(
+    conn: psycopg.Connection, schema: str, table: str, row: dict[str, Any], expression: str
+) -> tuple[bool, str | None]:
+    """Evaluate one policy expression against one row, as the simulated user.
+
+    The row is handed to the expression as a record, not read back from the table,
+    so RLS cannot hide the row from the check itself.
+    """
+    query = sql.SQL(
+        "SELECT COALESCE(({})::boolean, false) FROM (SELECT * FROM jsonb_populate_record(NULL::{}.{}, %s::jsonb)) t"
+    ).format(sql.SQL(expression), sql.Identifier(schema), sql.Identifier(table))
+    with conn.cursor() as cur:
+        try:
+            cur.execute(query, (json.dumps(row),))
+            result = cur.fetchone()
+        except psycopg.Error as exc:
+            conn.rollback()
+            return False, str(exc).strip().splitlines()[0]
+    if result is None:
+        return False, "expression returned no row"
+    return bool(result[0]), None
+
+
+def visible_ctids(conn: psycopg.Connection, schema: str, table: str, limit: int) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute("SET row_security = on")
+        cur.execute(
+            sql.SQL("SELECT ctid::text FROM {}.{} LIMIT %s").format(sql.Identifier(schema), sql.Identifier(table)),
+            (limit,),
+        )
+        return [r[0] for r in cur.fetchall()]
+
+
+def explain(
+    dsn: str,
+    table: str,
+    role: str = "authenticated",
+    claims: dict[str, Any] | None = None,
+    command: str = "SELECT",
+    limit: int = 50,
+) -> Explanation:
+    schema, name = _split_table(table)
+    claims = claims or {"role": role}
+    notes: list[str] = []
+
+    admin = connect(dsn)
+    facts = table_facts(admin, schema, name)
+    policies = load_policies(admin, schema, name)
+    candidates = candidate_rows(admin, schema, name, limit)
+
+    user = connect(dsn)
+    try:
+        enter_session(user, role, claims)
+    except psycopg.Error as exc:
+        admin.close()
+        raise RlsError(f"cannot act as role {role!r}: {str(exc).strip().splitlines()[0]}") from exc
+
+    try:
+        engine_rows = visible_ctids(user, schema, name, limit)
+    except psycopg.Error as exc:
+        admin.close()
+        user.close()
+        raise RlsError(f"query failed as {role!r}: {str(exc).strip().splitlines()[0]}") from exc
+
+    applicable = [p for p in policies if p.applies_to(command, role)]
+    permissive = [p for p in applicable if p.permissive]
+    restrictive = [p for p in applicable if not p.permissive]
+
+    if facts["owner"] == role and not facts["forced"]:
+        notes.append(f"{role} owns the table and RLS is not forced, so policies are bypassed.")
+    if not applicable:
+        notes.append(f"No {command} policy applies to {role}. RLS denies by default.")
+
+    rows: list[RowResult] = []
+    for ctid, values in candidates:
+        checks: list[dict[str, Any]] = []
+        for policy in permissive + restrictive:
+            expr = policy.expression(command)
+            passed, error = (True, None) if expr is None else evaluate(user, schema, name, values, expr)
+            checks.append(
+                {
+                    "policy": policy.name,
+                    "permissive": policy.permissive,
+                    "expression": expr,
+                    "passed": passed,
+                    "error": error,
+                }
+            )
+        permissive_pass = any(c["passed"] for c in checks if c["permissive"])
+        restrictive_pass = all(c["passed"] for c in checks if not c["permissive"])
+        visible = (permissive_pass if permissive else False) and restrictive_pass
+        if facts["owner"] == role and not facts["forced"]:
+            visible = True
+        rows.append(RowResult(ctid=ctid, values=values, visible=visible, checks=checks))
+
+    predicted = sorted(r.ctid for r in rows if r.visible)
+    agrees = predicted == sorted(engine_rows)
+    if not agrees:
+        notes.append(
+            "The per-policy explanation disagrees with what Postgres returned. "
+            "A policy may use a subquery, a function, or a view that changes with the row."
+        )
+
+    user.close()
+    admin.close()
+    return Explanation(
+        schema=schema,
+        table=name,
+        role=role,
+        command=command,
+        claims=claims,
+        rls_enabled=facts["rls_enabled"],
+        forced=facts["forced"],
+        owner=facts["owner"],
+        policies=policies,
+        rows=rows,
+        engine_visible=engine_rows,
+        agrees=agrees,
+        notes=notes,
+    )
+
+
+@dataclass
+class InsertCheck:
+    schema: str
+    table: str
+    role: str
+    values: dict[str, Any]
+    checks: list[dict[str, Any]]
+    allowed: bool
+    engine_allowed: bool
+    agrees: bool
+    notes: list[str]
+
+    @property
+    def blockers(self) -> list[dict[str, Any]]:
+        return [c for c in self.checks if not c["passed"]]
+
+
+def check_insert(
+    dsn: str,
+    table: str,
+    values: dict[str, Any],
+    role: str = "authenticated",
+    claims: dict[str, Any] | None = None,
+) -> InsertCheck:
+    """Would this INSERT pass every WITH CHECK policy for this user?"""
+    schema, name = _split_table(table)
+    claims = claims or {"role": role}
+    notes: list[str] = []
+
+    admin = connect(dsn)
+    facts = table_facts(admin, schema, name)
+    policies = load_policies(admin, schema, name)
+    admin.close()
+
+    applicable = [p for p in policies if p.applies_to("INSERT", role)]
+    if not applicable:
+        notes.append(f"No INSERT policy applies to {role}. RLS rejects the write.")
+
+    user = connect(dsn)
+    enter_session(user, role, claims)
+
+    checks: list[dict[str, Any]] = []
+    for policy in applicable:
+        expr = policy.expression("INSERT")
+        if expr is None:
+            checks.append({"policy": policy.name, "expression": None, "passed": True, "error": None})
+            continue
+        query = sql.SQL(
+            "SELECT COALESCE(({})::boolean, false) FROM (SELECT * FROM jsonb_populate_record(NULL::{}.{}, %s::jsonb)) t"
+        ).format(sql.SQL(expr), sql.Identifier(schema), sql.Identifier(name))
+        with user.cursor() as cur:
+            try:
+                cur.execute(query, (json.dumps(values),))
+                passed, error = bool(cur.fetchone()[0]), None
+            except psycopg.Error as exc:
+                user.rollback()
+                passed, error = False, str(exc).strip().splitlines()[0]
+        checks.append({"policy": policy.name, "expression": expr, "passed": passed, "error": error})
+
+    allowed = bool(applicable) and all(c["passed"] for c in checks)
+    if facts["owner"] == role and not facts["forced"]:
+        allowed = True
+        notes.append(f"{role} owns the table and RLS is not forced, so policies are bypassed.")
+
+    # Ask Postgres the same question, inside a transaction we throw away.
+    engine_allowed = False
+    with user.cursor() as cur:
+        try:
+            cur.execute("BEGIN")
+            columns = list(values)
+            insert = sql.SQL("INSERT INTO {}.{} ({}) VALUES ({})").format(
+                sql.Identifier(schema),
+                sql.Identifier(name),
+                sql.SQL(", ").join(sql.Identifier(c) for c in columns),
+                sql.SQL(", ").join(sql.Placeholder() for _ in columns),
+            )
+            cur.execute(insert, [values[c] for c in columns])
+            engine_allowed = True
+        except psycopg.Error as exc:
+            notes.append(f"Postgres said: {str(exc).strip().splitlines()[0]}")
+        finally:
+            user.rollback()
+    user.close()
+
+    agrees = allowed == engine_allowed
+    if not agrees:
+        notes.append("The per-policy explanation disagrees with what Postgres did with the insert.")
+
+    return InsertCheck(
+        schema=schema,
+        table=name,
+        role=role,
+        values=values,
+        checks=checks,
+        allowed=allowed,
+        engine_allowed=engine_allowed,
+        agrees=agrees,
+        notes=notes,
+    )

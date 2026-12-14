@@ -1,0 +1,75 @@
+# rls-why
+
+Postgres row-level security answers with silence. A query returns three rows and you cannot tell whether the other nine do not exist or are being filtered.
+
+`rls-why` names the policy that decided each row, as a specific user, and then checks its own answer against what Postgres actually returned.
+
+```
+$ rls-why explain --dsn "$DATABASE_URL" --table public.orders \
+    --claims '{"role":"authenticated","org":"1111...","email":"ahmad@acme.test"}'
+
+public.orders  role=authenticated
+4 rows checked, 3 visible, 1 hidden
+
+(0,1)  allow  id=1                     own_row, tenant_read
+(0,2)  allow  id=2                     tenant_read
+(0,3)  deny   id=3                     own_row, tenant_read
+              own_row (permissive): (email = (auth.jwt() ->> 'email'::text))
+              tenant_read (permissive): (tenant_id = ((auth.jwt() ->> 'org'::text))::uuid)
+(0,4)  allow  id=4                     own_row
+
+blocked by: own_row (1 rows), tenant_read (1 rows)
+
+check: explanation matches Postgres
+```
+
+Row 4 is the one worth noticing. It belongs to another tenant and is still visible, because `own_row` matches on email.
+
+## Install
+
+```
+pip install rls-why
+```
+
+Until it is on PyPI: `pip install .` from a checkout. Needs Python 3.9+ and a reachable Postgres.
+
+## Commands
+
+`rls-why explain` reads the table as a given role and claim set, evaluates every policy that applies, and combines them the way Postgres does: permissive policies OR together, restrictive policies AND.
+
+- `--dsn` connection string
+- `--table schema.table`
+- `--role` database role, default `authenticated`
+- `--claims` JSON for `request.jwt.claims`, `--jwt` to take the claims from a token, or `--sub` for the user id alone
+- `--json` for scripts and agents
+
+`rls-why check-insert` takes the row you are trying to write and reports which `WITH CHECK` policy rejects it, without writing anything.
+
+```
+$ rls-why check-insert --dsn "$DATABASE_URL" --table public.orders \
+    --values '{"id":10,"tenant_id":"2222...","total":5}' --claims '{"role":"authenticated","org":"1111..."}'
+
+public.orders  role=authenticated  insert rejected
+
+fail  write_own_tenant: (tenant_id = ((auth.jwt() ->> 'org'::text))::uuid)
+
+check: explanation matches Postgres
+```
+
+`rls-why policies` lists the policies on a table in the order Postgres applies them.
+
+## MCP
+
+`rls-why mcp --dsn "$DATABASE_URL"` runs as an MCP server over stdio so an agent can debug its own access instead of guessing. Two tools: `explain_rows` and `check_insert_row`. Needs `pip install "rls-why[mcp]"`.
+
+## How it decides
+
+It sets the role and the JWT claims on the session the same way PostgREST does, evaluates each policy's `USING` expression against each row as that user, then runs the plain query as that user and compares the two answers. When they disagree, it says so instead of guessing: a policy that calls a function, reads another table, or depends on `ctid` cannot always be explained row by row.
+
+## Limits
+
+- `SELECT` visibility and `INSERT` checks. `UPDATE` and `DELETE` are not covered yet.
+- A policy that subqueries another table is evaluated with the row's values in place; if that changes the answer, the check line reports the disagreement.
+- It needs a superuser or table-owner connection to read the rows that are hidden from the user.
+
+MIT.
