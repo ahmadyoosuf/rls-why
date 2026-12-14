@@ -1,10 +1,15 @@
 [project]
 name = "rls-why"
-version = "0.1.0"
+version = "0.2.0"
 description = "Explain, per policy, why Postgres row-level security hides or blocks a row."
 readme = "README.md"
 requires-python = ">=3.9"
-license = {text = "MIT"}
+license = "MIT"
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Database",
+  "Environment :: Console",
+]
 dependencies = ["psycopg[binary]>=3.1"]
 
 [project.optional-dependencies]
