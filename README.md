@@ -2,7 +2,7 @@
 
 Postgres row-level security answers with silence. A query returns three rows and you cannot tell whether the other nine do not exist or are being filtered.
 
-`rls-why` names the policy that decided each row, as a specific user, and then checks its own answer against what Postgres actually returned.
+`rls-why` shows which policies decided each row, as a specific user, and then checks its own answer against what Postgres actually returned. A hidden row lists every permissive policy that said no, since they OR together. A visible row names the policy that let it through. A restrictive policy that blocks a row is named on its own.
 
 ```
 $ rls-why explain --dsn "$DATABASE_URL" --table public.orders \
@@ -23,7 +23,7 @@ blocked by: own_row (1 rows), tenant_read (1 rows)
 check: explanation matches Postgres
 ```
 
-Row 4 is the one worth noticing. It belongs to another tenant and is still visible, because `own_row` matches on email.
+Row 4 is the one worth noticing. It belongs to another tenant and is still visible, and `own_row` is the only policy that let it through.
 
 ## Install
 
