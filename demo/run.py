@@ -26,7 +26,7 @@ def main() -> int:
          "--where", "id = 1", "--values", '{"tenant_id":"22222222-2222-2222-2222-222222222222"}'],
     ]
     for command in commands:
-        print(f"$ rls-why {' '.join(command[:5])} ...\n")
+        print(f"$ rls-why {' '.join(command[:5])} ...\n", flush=True)
         subprocess.run([sys.executable, "-m", "rls_why.cli", *command], cwd=ROOT, check=False)
         print()
     return 0
