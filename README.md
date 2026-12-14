@@ -33,6 +33,14 @@ pip install git+https://github.com/ahmadyoosuf/rls-why
 
 Python 3.9+ and a reachable Postgres. Not on PyPI yet.
 
+## Try it
+
+```
+python demo/run.py
+```
+
+It starts a throwaway Postgres, loads a two-tenant schema with the kind of overlapping policies that cause this, and runs all three commands against it. Nothing to configure. Needs `pip install pgserver`.
+
 ## Commands
 
 `rls-why explain` reads the table as a given role and claim set, evaluates every policy that applies, and combines them the way Postgres does: permissive policies OR together, restrictive policies AND.
