@@ -31,7 +31,7 @@ Row 4 is the one worth noticing. It belongs to another tenant and is still visib
 pip install git+https://github.com/ahmadyoosuf/rls-why
 ```
 
-Python 3.9+ and a reachable Postgres. Not on PyPI yet.
+Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each release. Not on PyPI yet.
 
 ## Try it
 
