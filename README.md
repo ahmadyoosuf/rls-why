@@ -127,6 +127,10 @@ check: explanation matches Postgres
 
 It sets the role and the JWT claims on the session the same way PostgREST does, evaluates each policy's `USING` expression against each row as that user, then runs the plain query as that user and compares the two answers. When they disagree, it says so instead of guessing: a policy that calls a function, reads another table, or depends on `ctid` cannot always be explained row by row.
 
+## Glama
+
+Listed on [Glama](https://glama.ai/mcp/servers/ahmadyoosuf/rls-why). Browse the two tools, or try the server online in [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## Limits
 
 - `SELECT` visibility, `INSERT` checks and `UPDATE` reachability. `DELETE` is not covered yet.
