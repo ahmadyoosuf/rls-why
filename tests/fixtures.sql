@@ -50,3 +50,30 @@ insert into public.notes (id, body) values (1, 'no policy on this table');
 create policy update_own_tenant on public.orders for update to authenticated
   using (tenant_id = (auth.jwt() ->> 'org')::uuid)
   with check (tenant_id = (auth.jwt() ->> 'org')::uuid and total >= 0);
+
+create table public.documents (
+  id bigint primary key,
+  org_id uuid not null,
+  path text not null
+);
+
+alter table public.documents enable row level security;
+grant select on public.documents to authenticated;
+
+-- a LIKE pattern, which is common and used to break evaluation
+create policy public_paths on public.documents for select to authenticated
+  using (path like '/public/%');
+
+-- a policy that names the table inside a subquery, the usual multi-tenant shape
+create policy member_docs on public.documents for select to authenticated
+  using (exists (
+    select 1 from public.orders o
+    where o.tenant_id = documents.org_id and o.email = auth.jwt() ->> 'email'
+  ));
+
+insert into public.documents (id, org_id, path) values
+  (1, '11111111-1111-1111-1111-111111111111', '/public/readme'),
+  (2, '11111111-1111-1111-1111-111111111111', '/private/notes'),
+  (3, '22222222-2222-2222-2222-222222222222', '/public/other'),
+  (4, '22222222-2222-2222-2222-222222222222', '/private/globex'),
+  (5, '33333333-3333-3333-3333-333333333333', '/private/nowhere');

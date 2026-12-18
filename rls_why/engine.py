@@ -160,6 +160,24 @@ def candidate_rows(conn: psycopg.Connection, schema: str, table: str, limit: int
         return [(r[0], r[1]) for r in cur.fetchall()]
 
 
+def row_expression_query(schema: str, table: str, expression: str) -> sql.Composed:
+    """One policy expression against one row, with the row supplied as a record.
+
+    The derived table carries the table's own name so a policy that refers to the
+    table by name, as multi-tenant policies do, still resolves. Percent signs in
+    the expression are doubled because psycopg reads the whole query text for
+    placeholders whenever parameters are passed, and LIKE patterns contain them.
+    """
+    return sql.SQL(
+        "SELECT COALESCE(({})::boolean, false) FROM (SELECT * FROM jsonb_populate_record(NULL::{}.{}, %s::jsonb)) {}"
+    ).format(
+        sql.SQL(expression.replace("%", "%%")),
+        sql.Identifier(schema),
+        sql.Identifier(table),
+        sql.Identifier(table),
+    )
+
+
 def evaluate(
     conn: psycopg.Connection, schema: str, table: str, row: dict[str, Any], expression: str
 ) -> tuple[bool, str | None]:
@@ -168,9 +186,7 @@ def evaluate(
     The row is handed to the expression as a record, not read back from the table,
     so RLS cannot hide the row from the check itself.
     """
-    query = sql.SQL(
-        "SELECT COALESCE(({})::boolean, false) FROM (SELECT * FROM jsonb_populate_record(NULL::{}.{}, %s::jsonb)) t"
-    ).format(sql.SQL(expression), sql.Identifier(schema), sql.Identifier(table))
+    query = row_expression_query(schema, table, expression)
     with conn.cursor() as cur:
         try:
             cur.execute(query, (json.dumps(row),))
@@ -329,9 +345,7 @@ def check_insert(
         if expr is None:
             checks.append({"policy": policy.name, "expression": None, "passed": True, "error": None})
             continue
-        query = sql.SQL(
-            "SELECT COALESCE(({})::boolean, false) FROM (SELECT * FROM jsonb_populate_record(NULL::{}.{}, %s::jsonb)) t"
-        ).format(sql.SQL(expr), sql.Identifier(schema), sql.Identifier(name))
+        query = row_expression_query(schema, name, expr)
         with user.cursor() as cur:
             try:
                 cur.execute(query, (json.dumps(values),))

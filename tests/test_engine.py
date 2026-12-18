@@ -133,3 +133,16 @@ def test_update_rejected_by_with_check(dsn):
 def test_update_cannot_reach_invisible_row(dsn):
     result = check_update(dsn, "public.orders", "id = 3", {"total": 1}, claims=claims())
     assert not result.select_visible and not result.allowed and result.agrees
+
+
+def test_like_patterns_and_named_subqueries_are_evaluated(dsn):
+    """A LIKE pattern used to break evaluation, and a policy naming the table in a
+    subquery could not be resolved at all. Both must now evaluate without error."""
+    result = explain(dsn, "public.documents", claims=claims())
+    assert result.agrees
+    for row in result.rows:
+        for check in row.checks:
+            assert check["error"] is None, (row.values.get("id"), check)
+    visible = sorted(r.values["id"] for r in result.rows if r.visible)
+    assert visible == [1, 2, 3, 4]
+    assert [r.values["id"] for r in result.rows if not r.visible] == [5]
