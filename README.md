@@ -129,7 +129,9 @@ It sets the role and the JWT claims on the session the same way PostgREST does, 
 
 ## Glama
 
-Listed on [Glama](https://glama.ai/mcp/servers/ahmadyoosuf/rls-why). Browse the two tools, or try the server online in [MCP Inspector](https://glama.ai/mcp/inspector).
+Listed on Glama: https://glama.ai/mcp/servers/ahmadyoosuf/rls-why
+
+Browse the two tools there, or try the server online in MCP Inspector: https://glama.ai/mcp/inspector
 
 ## Limits
 
