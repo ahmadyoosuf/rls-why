@@ -28,10 +28,10 @@ Row 4 is the one worth noticing. It belongs to another tenant and is still visib
 ## Install
 
 ```
-pip install git+https://github.com/ahmadyoosuf/rls-why
+pip install rls-why
 ```
 
-Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each [release](https://github.com/ahmadyoosuf/rls-why/releases). Not on PyPI yet.
+Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each [release](https://github.com/ahmadyoosuf/rls-why/releases).
 
 ## Try it
 
