@@ -46,7 +46,7 @@ It starts a throwaway Postgres, loads a two-tenant schema with the kind of overl
 `rls-why mcp` runs as an MCP server over stdio, so the agent checks the policy itself instead of reasoning about it from memory. Two tools: `explain_rows` and `check_insert_row`.
 
 ```
-pip install "rls-why[mcp] @ git+https://github.com/ahmadyoosuf/rls-why"
+pip install "rls-why[mcp]"
 ```
 
 Claude Code:
