@@ -31,7 +31,7 @@ Row 4 is the one worth noticing. It belongs to another tenant and is still visib
 pip install git+https://github.com/ahmadyoosuf/rls-why
 ```
 
-Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each release. Not on PyPI yet.
+Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each [release](https://github.com/ahmadyoosuf/rls-why/releases). Not on PyPI yet.
 
 ## Try it
 
@@ -40,6 +40,45 @@ python demo/run.py
 ```
 
 It starts a throwaway Postgres, loads a two-tenant schema with the kind of overlapping policies that cause this, and runs all three commands against it. Nothing to configure. Needs `pip install pgserver`.
+
+## Use it from Claude Code, Codex or Cursor
+
+`rls-why mcp` runs as an MCP server over stdio, so the agent checks the policy itself instead of reasoning about it from memory. Two tools: `explain_rows` and `check_insert_row`.
+
+```
+pip install "rls-why[mcp] @ git+https://github.com/ahmadyoosuf/rls-why"
+```
+
+Claude Code:
+
+```
+claude mcp add --env RLS_WHY_DSN="$DATABASE_URL" --transport stdio rls-why -- rls-why mcp
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```
+[mcp_servers.rls-why]
+command = "rls-why"
+args = ["mcp"]
+env = { RLS_WHY_DSN = "postgresql://..." }
+```
+
+Cursor, in `.cursor/mcp.json`:
+
+```
+{
+  "mcpServers": {
+    "rls-why": {
+      "command": "rls-why",
+      "args": ["mcp"],
+      "env": { "RLS_WHY_DSN": "postgresql://..." }
+    }
+  }
+}
+```
+
+The connection string needs a role that can read the rows hidden from the user: a superuser, the table owner, or `service_role` on Supabase. Then "why can't this user see order 3" is answered by `explain_rows` against the real policies, with the tool checking its own answer against Postgres.
 
 ## Commands
 
@@ -83,10 +122,6 @@ check: explanation matches Postgres
 ```
 
 `rls-why policies` lists the policies on a table in the order Postgres applies them.
-
-## MCP
-
-`rls-why mcp --dsn "$DATABASE_URL"` runs as an MCP server over stdio so an agent can debug its own access instead of guessing. Two tools: `explain_rows` and `check_insert_row`. Needs `pip install "rls-why[mcp]"`.
 
 ## How it decides
 
