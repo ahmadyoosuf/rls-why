@@ -114,6 +114,18 @@ def enter_session(conn: psycopg.Connection, role: str, claims: dict[str, Any]) -
         cur.execute("SELECT set_config('request.jwt.claim.role', %s, false)", (str(claims.get("role", role)),))
 
 
+def act_as(user: psycopg.Connection, role: str, claims: dict[str, Any]) -> None:
+    """Put the session in the user's shoes, and say how to fix it when that is refused."""
+    try:
+        enter_session(user, role, claims)
+    except psycopg.Error as exc:
+        raise RlsError(
+            f"cannot act as role {role!r}: {str(exc).strip().splitlines()[0]}. "
+            f"Connect as a role that may act as {role!r}, such as the postgres user in Supabase, "
+            f"or run: grant {role} to <the role you connect as>;"
+        ) from exc
+
+
 def table_facts(conn: psycopg.Connection, schema: str, table: str) -> dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute(
@@ -228,10 +240,10 @@ def explain(
 
     user = connect(dsn)
     try:
-        enter_session(user, role, claims)
-    except psycopg.Error as exc:
+        act_as(user, role, claims)
+    except RlsError:
         admin.close()
-        raise RlsError(f"cannot act as role {role!r}: {str(exc).strip().splitlines()[0]}") from exc
+        raise
 
     try:
         engine_rows = visible_ctids(user, schema, name, limit)
@@ -337,7 +349,7 @@ def check_insert(
         notes.append(f"No INSERT policy applies to {role}. RLS rejects the write.")
 
     user = connect(dsn)
-    enter_session(user, role, claims)
+    act_as(user, role, claims)
 
     checks: list[dict[str, Any]] = []
     for policy in applicable:
@@ -453,7 +465,7 @@ def check_update(
     merged = {**(existing or {}), **values}
 
     user = connect(dsn)
-    enter_session(user, role, claims)
+    act_as(user, role, claims)
 
     select_visible = False
     if row_found:
