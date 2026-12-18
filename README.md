@@ -78,7 +78,7 @@ Cursor, in `.cursor/mcp.json`:
 }
 ```
 
-The connection string needs a role that can read the rows hidden from the user: a superuser, the table owner, or `service_role` on Supabase. Then "why can't this user see order 3" is answered by `explain_rows` against the real policies, with the tool checking its own answer against Postgres.
+The connection string needs a role that may act as the user you are simulating, the `postgres` user in Supabase or a role granted membership of `authenticated`, and that role also has to read the rows hidden from the user. Then "why can't this user see order 3" is answered by `explain_rows` against the real policies, with the tool checking its own answer against Postgres.
 
 ## Commands
 
@@ -137,7 +137,7 @@ Browse the two tools there, or try the server online in MCP Inspector: https://g
 
 - `SELECT` visibility, `INSERT` checks and `UPDATE` reachability. `DELETE` is not covered yet.
 - A policy that subqueries another table is evaluated with the row's values in place; if that changes the answer, the check line reports the disagreement.
-- It needs a superuser, table owner, or a role with BYPASSRLS (Supabase's `service_role`) to read the rows that are hidden from the user.
+- Connect as a role that may act as the user you are simulating: the `postgres` user in Supabase, or any role granted membership of `authenticated`. That role also has to read the rows hidden from the user, which is what table ownership or BYPASSRLS gives it.
 - A permission error is reported as itself, not as a policy failure. `permission denied for table orders` means the grant is missing, not that a policy said no.
 
 MIT.
