@@ -1,6 +1,6 @@
 [project]
 name = "rls-why"
-version = "0.2.0"
+version = "0.2.1"
 description = "Show which Postgres row-level security policies let a row through or hid it."
 readme = "README.md"
 requires-python = ">=3.9"
