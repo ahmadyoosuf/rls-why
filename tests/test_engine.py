@@ -146,3 +146,12 @@ def test_like_patterns_and_named_subqueries_are_evaluated(dsn):
     visible = sorted(r.values["id"] for r in result.rows if r.visible)
     assert visible == [1, 2, 3, 4]
     assert [r.values["id"] for r in result.rows if not r.visible] == [5]
+
+
+def test_a_table_with_no_permissive_policy_says_so(dsn):
+    """Restrictive policies can only narrow. With no permissive policy, every row is hidden,
+    and the output has to say why instead of listing rows with no reason."""
+    result = explain(dsn, "public.notes_only_restrictive", claims=claims())
+    assert result.agrees
+    assert not [r for r in result.rows if r.visible]
+    assert any("No permissive" in note for note in result.notes), result.notes

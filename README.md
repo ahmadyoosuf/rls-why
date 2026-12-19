@@ -86,6 +86,7 @@ The connection string needs a role that may act as the user you are simulating, 
 - `--table schema.table`
 - `--role` database role, default `authenticated`
 - `--claims` JSON for `request.jwt.claims`, `--jwt` to take the claims from a token, or `--sub` for the user id alone
+- `--limit` rows to check, default 50
 - `--json` for scripts and agents
 
 `rls-why check-insert` takes the row you are trying to write and reports which `WITH CHECK` policy rejects it, without writing anything.

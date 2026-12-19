@@ -260,6 +260,11 @@ def explain(
         notes.append(f"{role} owns the table and RLS is not forced, so policies are bypassed.")
     if not applicable:
         notes.append(f"No {command} policy applies to {role}. RLS denies by default.")
+    elif not permissive:
+        notes.append(
+            f"No permissive {command} policy applies to {role}. Only a permissive policy can allow a row, "
+            "so RLS hides every row even where the restrictive policies pass."
+        )
 
     rows: list[RowResult] = []
     for ctid, values in candidates:

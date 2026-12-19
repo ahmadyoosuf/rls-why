@@ -77,3 +77,18 @@ insert into public.documents (id, org_id, path) values
   (3, '22222222-2222-2222-2222-222222222222', '/public/other'),
   (4, '22222222-2222-2222-2222-222222222222', '/private/globex'),
   (5, '33333333-3333-3333-3333-333333333333', '/private/nowhere');
+
+create table public.notes_only_restrictive (
+  id bigint primary key,
+  kind text not null
+);
+
+alter table public.notes_only_restrictive enable row level security;
+grant select on public.notes_only_restrictive to authenticated;
+
+create policy only_restrictive on public.notes_only_restrictive as restrictive for select to authenticated
+  using (kind = 'keep');
+
+insert into public.notes_only_restrictive (id, kind) values
+  (1, 'keep'),
+  (2, 'drop');
