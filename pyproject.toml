@@ -1,6 +1,6 @@
 [project]
 name = "rls-why"
-version = "0.2.1"
+version = "0.2.2"
 description = "Show which Postgres row-level security policies let a row through or hid it."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -10,10 +10,10 @@ classifiers = [
   "Topic :: Database",
   "Environment :: Console",
 ]
-dependencies = ["psycopg[binary]>=3.1"]
-
-[project.optional-dependencies]
-mcp = ["mcp>=2.0"]
+dependencies = [
+  "psycopg[binary]>=3.1",
+  "mcp>=2.0,<3; python_version >= '3.10'",
+]
 
 [project.scripts]
 rls-why = "rls_why.cli:main"

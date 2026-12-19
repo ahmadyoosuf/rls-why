@@ -1,5 +1,7 @@
 # rls-why
 
+<!-- mcp-name: io.github.ahmadyoosuf/rls-why -->
+
 Postgres row-level security answers with silence. A query returns three rows and you cannot tell whether the other nine do not exist or are being filtered.
 
 `rls-why` shows which policies decided each row, as a specific user, and then checks its own answer against what Postgres actually returned. A hidden row lists every permissive policy that said no, since they OR together. A visible row names the policy that let it through. A restrictive policy that blocks a row is named on its own.
@@ -31,7 +33,7 @@ Row 4 is the one worth noticing. It belongs to another tenant and is still visib
 pip install rls-why
 ```
 
-Python 3.9+ and a reachable Postgres. A built wheel and sdist are attached to each [release](https://github.com/ahmadyoosuf/rls-why/releases).
+Python 3.9+ and a reachable Postgres. The MCP server needs Python 3.10 or newer, because the MCP library does. A built wheel and sdist are attached to each [release](https://github.com/ahmadyoosuf/rls-why/releases).
 
 ## Try it
 
@@ -43,11 +45,7 @@ It starts a throwaway Postgres, loads a two-tenant schema with the kind of overl
 
 ## Use it from Claude Code, Codex or Cursor
 
-`rls-why mcp` runs as an MCP server over stdio, so the agent checks the policy itself instead of reasoning about it from memory. Two tools: `explain_rows` and `check_insert_row`.
-
-```
-pip install "rls-why[mcp]"
-```
+`rls-why mcp` runs as an MCP server over stdio, so the agent checks the policy itself instead of reasoning about it from memory. Two tools: `explain_rows` and `check_insert_row`. The server ships with the package, so there is nothing extra to install.
 
 Claude Code:
 
