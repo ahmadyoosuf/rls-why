@@ -155,3 +155,12 @@ def test_a_table_with_no_permissive_policy_says_so(dsn):
     assert result.agrees
     assert not [r for r in result.rows if r.visible]
     assert any("No permissive" in note for note in result.notes), result.notes
+
+
+def test_claims_are_set_per_claim_as_well_as_in_the_json_blob(dsn):
+    """Older Supabase helpers read request.jwt.claim.<name>, so a policy written that way
+    must see the same user the JSON claims describe."""
+    result = explain(dsn, "public.legacy_claims", claims=claims())
+    assert result.agrees
+    visible = [r.values["id"] for r in result.rows if r.visible]
+    assert visible == [1]

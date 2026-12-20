@@ -109,8 +109,13 @@ def enter_session(conn: psycopg.Connection, role: str, claims: dict[str, Any]) -
     with conn.cursor() as cur:
         cur.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
         cur.execute("SELECT set_config('request.jwt.claims', %s, false)", (json.dumps(claims),))
-        if "sub" in claims:
-            cur.execute("SELECT set_config('request.jwt.claim.sub', %s, false)", (str(claims["sub"]),))
+        # Older Supabase helper functions read the per-claim settings rather than the JSON blob,
+        # so set both, the way PostgREST did before it settled on request.jwt.claims.
+        for key, value in claims.items():
+            if isinstance(value, (str, int, float)):
+                cur.execute(
+                    "SELECT set_config(%s, %s, false)", (f"request.jwt.claim.{key}", str(value))
+                )
         cur.execute("SELECT set_config('request.jwt.claim.role', %s, false)", (str(claims.get("role", role)),))
 
 

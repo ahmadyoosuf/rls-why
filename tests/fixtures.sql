@@ -92,3 +92,19 @@ create policy only_restrictive on public.notes_only_restrictive as restrictive f
 insert into public.notes_only_restrictive (id, kind) values
   (1, 'keep'),
   (2, 'drop');
+
+create table public.legacy_claims (
+  id bigint primary key,
+  email text not null
+);
+
+alter table public.legacy_claims enable row level security;
+grant select on public.legacy_claims to authenticated;
+
+-- reads the per-claim setting, as older Supabase helper functions do
+create policy legacy_claim on public.legacy_claims for select to authenticated
+  using (email = current_setting('request.jwt.claim.email', true));
+
+insert into public.legacy_claims (id, email) values
+  (1, 'ahmad@acme.test'),
+  (2, 'someone@else.test');
