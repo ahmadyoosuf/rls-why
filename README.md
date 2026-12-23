@@ -27,6 +27,8 @@ check: explanation matches Postgres
 
 Row 4 is the one worth noticing. It belongs to another tenant and is still visible, and `own_row` is the only policy that let it through.
 
+If you are writing or reviewing policies by hand, the checklist I use is in [docs/rls-policy-review.md](docs/rls-policy-review.md).
+
 ## Install
 
 ```
